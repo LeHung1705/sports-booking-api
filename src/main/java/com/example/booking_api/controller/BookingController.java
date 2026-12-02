@@ -202,6 +202,12 @@ public class BookingController {
                 ));
             }
 
+            if ("VOUCHER_NOT_APPLICABLE".equals(msg)) {
+                return ResponseEntity.badRequest().body(Map.of(
+                        "message", "Voucher không áp dụng cho sân này"
+                ));
+            }
+
             return ResponseEntity.badRequest().body(Map.of(
                     "message", msg
             ));

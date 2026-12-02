@@ -77,8 +77,18 @@ public class AdminController {
         try {
             adminService.rejectVenue(id);
             return ResponseEntity.ok("Venue rejected successfully");
+        } catch (IllegalStateException e) {
+            if ("VENUE_HAS_BOOKINGS".equals(e.getMessage())) {
+                return ResponseEntity.status(409).body(java.util.Map.of("message",
+                        "Sân đã có lịch đặt nên không thể từ chối/xóa. Hãy xử lý các đơn đặt trước."));
+            }
+            return ResponseEntity.badRequest().body(java.util.Map.of("message", "Không thể từ chối sân"));
         } catch (Exception e) {
-            return ResponseEntity.badRequest().body("Failed: " + e.getMessage());
+            if ("Venue not found".equals(e.getMessage())) {
+                return ResponseEntity.status(404).body(java.util.Map.of("message", "Không tìm thấy sân"));
+            }
+            org.slf4j.LoggerFactory.getLogger(AdminController.class).error("rejectVenue failed", e);
+            return ResponseEntity.badRequest().body(java.util.Map.of("message", "Không thể từ chối sân"));
         }
     }
 

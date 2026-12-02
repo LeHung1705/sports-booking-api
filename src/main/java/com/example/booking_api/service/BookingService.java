@@ -38,6 +38,22 @@ public class BookingService {
     private final ApplicationEventPublisher eventPublisher;
     private final TaskScheduler taskScheduler;
 
+    static final String PAYMENT_DEPOSIT = "DEPOSIT";
+    static final String PAYMENT_FULL = "FULL_PAYMENT";
+    private static final BigDecimal DEPOSIT_RATE = new BigDecimal("0.3");
+
+    /** Số tiền khách phải chuyển: 30% nếu đặt cọc, 100% nếu trả full. */
+    private static BigDecimal calcAmountToPay(boolean isDeposit, BigDecimal total) {
+        return isDeposit ? total.multiply(DEPOSIT_RATE).setScale(2, RoundingMode.HALF_UP) : total;
+    }
+
+    /** Đơn đặt cọc? Đơn cũ (chưa có cột payment_option) thì suy ra: tiền cọc < tổng tiền. */
+    private static boolean isDepositBooking(Booking b) {
+        if (b.getPaymentOption() != null) return PAYMENT_DEPOSIT.equalsIgnoreCase(b.getPaymentOption());
+        return b.getDepositAmount() != null && b.getTotalAmount() != null
+                && b.getDepositAmount().compareTo(b.getTotalAmount()) < 0;
+    }
+
     // --- 1. LIST USER BOOKINGS ---
     public List<BookingListResponse> listUserBookings(String firebaseUid, BookingListRequest req) {
         try {
@@ -82,7 +98,11 @@ public class BookingService {
     }
 
     // --- 2. CREATE BOOKING ---
-    @Transactional
+    // READ_COMMITTED: với REPEATABLE READ (mặc định MySQL) snapshot được tạo từ câu SELECT đầu tiên
+    // (tìm user) — TRƯỚC khi lấy khóa court — nên câu đếm trùng giờ sau khóa không thấy booking
+    // vừa được transaction khác commit → nhiều request đồng thời cùng lọt. READ_COMMITTED đọc dữ liệu mới nhất.
+    @org.springframework.transaction.annotation.Transactional(
+            isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public BookingCreateResponse createBooking(String firebaseUid, BookingCreateRequest req) {
         User user = userRepository.findByFirebaseUid(firebaseUid).orElseThrow(() -> new RuntimeException("User not found"));
         LocalDateTime start = req.getStartTime();
@@ -91,43 +111,44 @@ public class BookingService {
         if (start == null || end == null) throw new IllegalArgumentException("start_time and end_time are required");
         if (!start.isBefore(end)) throw new IllegalArgumentException("start_time must be before end_time");
 
-        Court court = courtRepository.findById(req.getCourtId()).orElseThrow(() -> new RuntimeException("Court not found"));
+        // Khóa court cho tới hết transaction → kiểm tra trùng giờ + lưu booking là nguyên tử
+        Court court = courtRepository.findByIdForUpdate(req.getCourtId()).orElseThrow(() -> new RuntimeException("Court not found"));
         if (Boolean.FALSE.equals(court.getIsActive())) throw new IllegalArgumentException("Court is not active");
+
+        Venue venue = court.getVenue();
+        // Bug #5: venue chưa được admin duyệt (isActive != true) thì không cho đặt
+        if (!Boolean.TRUE.equals(venue.getIsActive())) {
+            throw new IllegalArgumentException("Sân chưa được duyệt, chưa thể đặt");
+        }
+        // Bug #6: chỉ cho đặt trong giờ mở cửa của venue
+        if (!VenueSchedule.isWithinOpeningHours(venue, start, end)) {
+            throw new IllegalArgumentException("Ngoài giờ mở cửa của sân ("
+                    + VenueSchedule.openTime(venue) + " - " + VenueSchedule.closeTime(venue) + ")");
+        }
 
         if (bookingRepository.countOverlappingBookings(court.getId(), start, end) > 0) {
             throw new RuntimeException("TIME_OVERLAP");
         }
 
         BigDecimal totalAmount = BigDecimal.ZERO;
-        Venue venue = court.getVenue();
         LocalDateTime slotStart = start;
 
         while (slotStart.isBefore(end)) {
             LocalDateTime slotEnd = slotStart.plusMinutes(30);
             if (slotEnd.isAfter(end)) slotEnd = end;
 
-            LocalTime slotStartTimeLocal = slotStart.toLocalTime();
-            BigDecimal slotBasePricePerHour = court.getPricePerHour();
-
-            if (venue.getPricingConfig() != null) {
-                for (PricingRule rule : venue.getPricingConfig()) {
-                    if (!slotStartTimeLocal.isBefore(rule.getStartTime()) && slotStartTimeLocal.isBefore(rule.getEndTime())) {
-                        slotBasePricePerHour = rule.getPricePerHour();
-                        break;
-                    }
-                }
-            }
+            BigDecimal slotBasePricePerHour = VenueSchedule.pricePerHourAt(venue, court, slotStart.toLocalTime());
             totalAmount = totalAmount.add(slotBasePricePerHour.multiply(new BigDecimal("0.5")));
             slotStart = slotEnd;
         }
 
         totalAmount = totalAmount.setScale(2, RoundingMode.HALF_UP);
-        BigDecimal depositAmount = "DEPOSIT".equalsIgnoreCase(req.getPaymentOption())
-                ? totalAmount.multiply(new BigDecimal("0.3")).setScale(2, RoundingMode.HALF_UP)
-                : totalAmount;
+        boolean isDeposit = "DEPOSIT".equalsIgnoreCase(req.getPaymentOption());
+        BigDecimal depositAmount = calcAmountToPay(isDeposit, totalAmount);
         BigDecimal amountToPay = depositAmount;
 
         Booking booking = new Booking();
+        booking.setPaymentOption(isDeposit ? PAYMENT_DEPOSIT : PAYMENT_FULL);
         booking.setUser(user);
         booking.setCourt(court);
         booking.setStartTime(start);
@@ -161,34 +182,35 @@ public class BookingService {
     public List<TimeSlotResponse> getAvailability(UUID courtId, LocalDate date) {
         Court court = courtRepository.findById(courtId).orElseThrow(() -> new RuntimeException("Court not found"));
         Venue venue = court.getVenue();
-        List<Booking> bookings = bookingRepository.findByCourtAndDateRange(courtId, date.atStartOfDay(), date.plusDays(1).atStartOfDay());
+        // Lịch theo giờ mở cửa của venue (khớp với kiểm tra khi đặt — bug #6)
+        LocalDateTime windowStart = VenueSchedule.windowStart(venue, date);
+        LocalDateTime windowEnd = VenueSchedule.windowEnd(venue, date);
+        List<Booking> bookings = bookingRepository.findByCourtAndDateRange(courtId, windowStart, windowEnd);
 
         List<TimeSlotResponse> slots = new ArrayList<>();
-        LocalTime current = LocalTime.of(5, 0);
         DateTimeFormatter formatter = DateTimeFormatter.ofPattern("HH:mm");
         LocalDateTime now = LocalDateTime.now();
 
-        while (current.isBefore(LocalTime.of(23, 0))) {
-            LocalTime next = current.plusMinutes(30);
-            LocalDateTime slotStart = LocalDateTime.of(date, current);
-            LocalDateTime slotEnd = LocalDateTime.of(date, next);
+        for (LocalDateTime slotStart = windowStart; slotStart.isBefore(windowEnd); slotStart = slotStart.plusMinutes(30)) {
+            LocalDateTime slotEnd = slotStart.plusMinutes(30);
+            LocalDateTime s = slotStart;
             boolean isPast = slotStart.isBefore(now);
 
             boolean isBooked = bookings.stream().anyMatch(b -> {
                 if (b.getStatus() == BookingStatus.CANCELED || b.getStatus() == BookingStatus.FAILED) return false;
-                return slotStart.isBefore(b.getEndTime()) && slotEnd.isAfter(b.getStartTime());
+                return s.isBefore(b.getEndTime()) && slotEnd.isAfter(b.getStartTime());
             });
 
-            BigDecimal slotPrice = court.getPricePerHour().divide(BigDecimal.valueOf(2), 2, RoundingMode.HALF_UP);
-            // (Giản lược logic giá dynamic cho slot lẻ để code gọn)
+            // Bug #7: giá ô = giá giờ vàng nếu có (cùng công thức với lúc tính tiền)
+            BigDecimal slotPrice = VenueSchedule.pricePerHourAt(venue, court, slotStart.toLocalTime())
+                    .divide(BigDecimal.valueOf(2), 2, RoundingMode.HALF_UP);
 
             slots.add(TimeSlotResponse.builder()
-                    .time(current.format(formatter))
-                    .endTime(next.format(formatter))
+                    .time(slotStart.toLocalTime().format(formatter))
+                    .endTime(slotEnd.toLocalTime().format(formatter))
                     .price(slotPrice)
                     .status((isBooked || isPast) ? "booked" : "available")
                     .build());
-            current = next;
         }
         return slots;
     }
@@ -275,6 +297,13 @@ public class BookingService {
             UUID venueOwnerId = booking.getCourt().getVenue().getOwner().getId();
             if (!venueOwnerId.equals(voucher.getOwner().getId())) throw new RuntimeException("VOUCHER_NOT_APPLICABLE");
         }
+        // Bug #8: voucher giới hạn theo venue (voucher_venues) chỉ dùng được ở các venue đó.
+        // Danh sách rỗng = áp dụng cho mọi venue của owner.
+        if (voucher.getVenues() != null && !voucher.getVenues().isEmpty()) {
+            UUID bookingVenueId = booking.getCourt().getVenue().getId();
+            boolean applicable = voucher.getVenues().stream().anyMatch(v -> v.getId().equals(bookingVenueId));
+            if (!applicable) throw new RuntimeException("VOUCHER_NOT_APPLICABLE");
+        }
 
         BigDecimal discount = BigDecimal.ZERO;
         if (voucher.getType() == VoucherType.FIXED) {
@@ -287,9 +316,12 @@ public class BookingService {
         if (discount.compareTo(originalPrice) > 0) discount = originalPrice;
 
         BigDecimal newTotal = originalPrice.subtract(discount).setScale(2, RoundingMode.HALF_UP);
+        boolean isDeposit = isDepositBooking(booking);   // xác định TRƯỚC khi đổi số tiền
 
         booking.setDiscountAmount(discount);
         booking.setTotalAmount(newTotal);
+        // Số tiền phải chuyển (cọc 30% hoặc full) tính lại theo giá sau giảm
+        booking.setDepositAmount(calcAmountToPay(isDeposit, newTotal));
         booking.setUpdatedAt(now);
 
         voucher.setUsedCount(voucher.getUsedCount() + 1);
@@ -322,9 +354,11 @@ public class BookingService {
 
         VoucherRedemption redemption = voucherRedemptionRepository.findByBooking_Id(bookingId).orElseThrow(() -> new RuntimeException("NO_VOUCHER_APPLIED"));
         BigDecimal original = booking.getTotalAmount().add(redemption.getDiscountValue());
+        boolean isDeposit = isDepositBooking(booking);   // xác định TRƯỚC khi đổi số tiền
 
         booking.setTotalAmount(original);
         booking.setDiscountAmount(BigDecimal.ZERO);
+        booking.setDepositAmount(calcAmountToPay(isDeposit, original));
         booking.setUpdatedAt(LocalDateTime.now());
 
         Voucher voucher = redemption.getVoucher();
@@ -511,7 +545,8 @@ public class BookingService {
     // --- 12. REVENUE STATS ---
     public List<Map<String, Object>> getRevenueStats(String firebaseUid, LocalDateTime from, LocalDateTime to) {
         User owner = userRepository.findByFirebaseUid(firebaseUid).orElseThrow(() -> new RuntimeException("User not found"));
-        List<BookingStatus> statuses = List.of(BookingStatus.CONFIRMED, BookingStatus.COMPLETED);
+        // Đơn đã chốt tiền: CONFIRMED → COMPLETED → REVIEWED (đánh giá xong vẫn là doanh thu)
+        List<BookingStatus> statuses = List.of(BookingStatus.CONFIRMED, BookingStatus.COMPLETED, BookingStatus.REVIEWED);
 
         List<Booking> bookings = bookingRepository.findByOwnerWithFilter(owner.getId(), null, statuses, from, to);
 

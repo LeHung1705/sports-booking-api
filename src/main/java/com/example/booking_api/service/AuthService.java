@@ -29,7 +29,9 @@ public class AuthService {
     // [FIX 1] Bổ sung biến này để mã hóa/so sánh mật khẩu
     private final PasswordEncoder passwordEncoder;
 
-    private static final String FIREBASE_API_KEY = "AIzaSyCms5-dO8nbnmqBaK9GoplPTXUbMHnsKLc";
+    // Web API Key của Firebase project, cấu hình trong application.properties (firebase.api.key)
+    @org.springframework.beans.factory.annotation.Value("${firebase.api.key}")
+    private String firebaseApiKey;
 
     public RegisterResponse register(RegisterRequest request) throws Exception {
 
@@ -97,7 +99,7 @@ public class AuthService {
             }
 
             String firebaseLoginUrl =
-                    "https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=" + FIREBASE_API_KEY;
+                    "https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=" + firebaseApiKey;
 
             Map<String, Object> body = new HashMap<>();
             body.put("email", request.getEmail());
@@ -142,7 +144,7 @@ public class AuthService {
                     .orElseThrow(() -> new RuntimeException("Email chưa được đăng ký"));
 
             String firebaseUrl =
-                    "https://identitytoolkit.googleapis.com/v1/accounts:sendOobCode?key=" + FIREBASE_API_KEY;
+                    "https://identitytoolkit.googleapis.com/v1/accounts:sendOobCode?key=" + firebaseApiKey;
 
             Map<String, Object> body = new HashMap<>();
             body.put("requestType", "PASSWORD_RESET");

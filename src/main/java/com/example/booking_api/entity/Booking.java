@@ -12,7 +12,9 @@ import java.util.UUID;
 @Table(
         name = "bookings",
         indexes = {
-                @Index(columnList = "court_id, start_time, end_time, status", unique = true),
+                // Không unique: nhiều đơn CANCELED cùng court + khung giờ là hợp lệ.
+                // Chống đặt trùng được đảm bảo bằng khóa dòng court (CourtRepository.findByIdForUpdate).
+                @Index(name = "idx_booking_court_time", columnList = "court_id, start_time, end_time"),
                 @Index(columnList = "user_id, start_time")
         }
 )
@@ -42,6 +44,10 @@ public class Booking {
 
     @Column(precision = 15, scale = 2)
     private BigDecimal discountAmount = BigDecimal.ZERO;
+
+    /** "DEPOSIT" (cọc 30%) hoặc "FULL_PAYMENT". Null với đơn tạo trước khi có cột này. */
+    @Column(length = 20)
+    private String paymentOption;
 
     @Enumerated(EnumType.STRING)
     @Column(length = 50)

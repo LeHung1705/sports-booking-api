@@ -14,4 +14,7 @@ public interface VoucherRepository extends JpaRepository<Voucher, UUID> {
 
     // 👇 NEW: list voucher theo owner
     List<Voucher> findAllByOwner_Id(UUID ownerId);
+
+    /** Các voucher đang gắn với venue (bảng voucher_venues). */
+    List<Voucher> findAllByVenues_Id(UUID venueId);
 }

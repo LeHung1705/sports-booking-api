@@ -39,6 +39,12 @@ public class BookingServiceTest {
     @Mock
     private VoucherRedemptionRepository voucherRedemptionRepository;
 
+    @Mock
+    private org.springframework.context.ApplicationEventPublisher eventPublisher;
+
+    @Mock
+    private org.springframework.scheduling.TaskScheduler taskScheduler;
+
     @InjectMocks
     private BookingService bookingService;
 
@@ -65,6 +71,9 @@ public class BookingServiceTest {
         testVenue.setBankAccountNumber("1234567890");
         testVenue.setBankAccountName("Test Account");
         testVenue.setOwner(testUser);
+        testVenue.setIsActive(true);                       // đã được admin duyệt
+        testVenue.setOpenTime(java.time.LocalTime.MIDNIGHT);  // mở 24/24 → các test dùng giờ tương đối (now+2h)
+        testVenue.setCloseTime(java.time.LocalTime.MIDNIGHT); // không phụ thuộc giờ chạy test
 
         testCourt = new Court();
         testCourt.setId(UUID.randomUUID());
@@ -98,7 +107,7 @@ public class BookingServiceTest {
 
         when(userRepository.findByFirebaseUid("test_firebase_uid_123"))
                 .thenReturn(Optional.of(testUser));
-        when(courtRepository.findById(testCourt.getId()))
+        when(courtRepository.findByIdForUpdate(testCourt.getId()))
                 .thenReturn(Optional.of(testCourt));
         when(bookingRepository.countOverlappingBookings(any(), any(), any()))
                 .thenReturn(0L);
@@ -132,7 +141,7 @@ public class BookingServiceTest {
 
         when(userRepository.findByFirebaseUid("test_firebase_uid_123"))
                 .thenReturn(Optional.of(testUser));
-        when(courtRepository.findById(any(UUID.class)))
+        when(courtRepository.findByIdForUpdate(any(UUID.class)))
                 .thenReturn(Optional.empty());
 
         // Act & Assert
@@ -154,7 +163,7 @@ public class BookingServiceTest {
 
         when(userRepository.findByFirebaseUid("test_firebase_uid_123"))
                 .thenReturn(Optional.of(testUser));
-        when(courtRepository.findById(testCourt.getId()))
+        when(courtRepository.findByIdForUpdate(testCourt.getId()))
                 .thenReturn(Optional.of(testCourt));
         when(bookingRepository.countOverlappingBookings(any(), any(), any()))
                 .thenReturn(1L);
@@ -410,5 +419,269 @@ public class BookingServiceTest {
         });
 
         assertEquals("VOUCHER_ALREADY_APPLIED", exception.getMessage());
+    }
+
+    // ===== Bug #2: voucher phải tính lại số tiền khách cần chuyển (depositAmount) =====
+
+    private Voucher percentVoucher(String code, String percent) {
+        Voucher v = new Voucher();
+        v.setId(UUID.randomUUID());
+        v.setCode(code);
+        v.setType(com.example.booking_api.entity.enums.VoucherType.PERCENT);
+        v.setValue(new BigDecimal(percent));
+        v.setMinOrderAmount(BigDecimal.ZERO);
+        v.setActive(true);
+        v.setUsedCount(0);
+        v.setOwner(testUser);
+        return v;
+    }
+
+    private void stubApplyVoucher(Voucher v) {
+        when(userRepository.findByFirebaseUid("test_firebase_uid_123")).thenReturn(Optional.of(testUser));
+        when(bookingRepository.findById(bookingId)).thenReturn(Optional.of(testBooking));
+        when(voucherRedemptionRepository.existsByBooking_Id(bookingId)).thenReturn(false);
+        when(voucherRepository.findByCodeIgnoreCase(v.getCode())).thenReturn(Optional.of(v));
+    }
+
+    @Test
+    void applyVoucher_FullPayment_RecalculatesAmountToPay() {
+        testBooking.setPaymentOption("FULL_PAYMENT");
+        testBooking.setTotalAmount(new BigDecimal("100000.00"));
+        testBooking.setDepositAmount(new BigDecimal("100000.00"));
+        Voucher v = percentVoucher("P10", "10");
+        stubApplyVoucher(v);
+
+        BookingApplyVoucherRequest req = new BookingApplyVoucherRequest();
+        req.setVoucherCode("P10");
+        bookingService.applyVoucher("test_firebase_uid_123", bookingId, req);
+
+        assertEquals(0, new BigDecimal("90000").compareTo(testBooking.getTotalAmount()));
+        assertEquals(0, new BigDecimal("90000").compareTo(testBooking.getDepositAmount()),
+                "Trả full: số tiền phải chuyển = tổng sau giảm");
+    }
+
+    @Test
+    void applyVoucher_Deposit_RecalculatesDeposit30Percent() {
+        testBooking.setPaymentOption("DEPOSIT");
+        testBooking.setTotalAmount(new BigDecimal("200000.00"));
+        testBooking.setDepositAmount(new BigDecimal("60000.00"));
+        Voucher v = percentVoucher("P10", "10");
+        stubApplyVoucher(v);
+
+        BookingApplyVoucherRequest req = new BookingApplyVoucherRequest();
+        req.setVoucherCode("P10");
+        bookingService.applyVoucher("test_firebase_uid_123", bookingId, req);
+
+        assertEquals(0, new BigDecimal("180000").compareTo(testBooking.getTotalAmount()));
+        assertEquals(0, new BigDecimal("54000").compareTo(testBooking.getDepositAmount()),
+                "Đặt cọc: cọc = 30% tổng sau giảm");
+    }
+
+    @Test
+    void applyVoucher_LegacyBookingWithoutPaymentOption_InfersFromAmounts() {
+        testBooking.setPaymentOption(null);                       // đơn tạo trước khi có cột payment_option
+        testBooking.setTotalAmount(new BigDecimal("100000.00"));
+        testBooking.setDepositAmount(new BigDecimal("100000.00")); // cọc == tổng → trả full
+        Voucher v = percentVoucher("P10", "10");
+        stubApplyVoucher(v);
+
+        BookingApplyVoucherRequest req = new BookingApplyVoucherRequest();
+        req.setVoucherCode("P10");
+        bookingService.applyVoucher("test_firebase_uid_123", bookingId, req);
+
+        assertEquals(0, new BigDecimal("90000").compareTo(testBooking.getDepositAmount()));
+    }
+
+    @Test
+    void removeVoucher_RestoresAmountToPay() {
+        testBooking.setPaymentOption("DEPOSIT");
+        testBooking.setTotalAmount(new BigDecimal("180000.00"));
+        testBooking.setDepositAmount(new BigDecimal("54000.00"));
+        testBooking.setDiscountAmount(new BigDecimal("20000.00"));
+        Voucher v = percentVoucher("P10", "10");
+        v.setUsedCount(1);
+        VoucherRedemption redemption = new VoucherRedemption();
+        redemption.setVoucher(v);
+        redemption.setDiscountValue(new BigDecimal("20000.00"));
+
+        when(userRepository.findByFirebaseUid("test_firebase_uid_123")).thenReturn(Optional.of(testUser));
+        when(bookingRepository.findById(bookingId)).thenReturn(Optional.of(testBooking));
+        when(voucherRedemptionRepository.findByBooking_Id(bookingId)).thenReturn(Optional.of(redemption));
+
+        bookingService.removeVoucher("test_firebase_uid_123", bookingId);
+
+        assertEquals(0, new BigDecimal("200000").compareTo(testBooking.getTotalAmount()));
+        assertEquals(0, new BigDecimal("60000").compareTo(testBooking.getDepositAmount()));
+        assertEquals(0, v.getUsedCount());
+    }
+
+    @Test
+    void createBooking_StoresPaymentOption_AndLocksCourt() {
+        BookingCreateRequest request = new BookingCreateRequest();
+        request.setCourtId(testCourt.getId());
+        request.setStartTime(LocalDateTime.now().plusHours(2));
+        request.setEndTime(LocalDateTime.now().plusHours(3));
+        request.setPaymentOption("FULL_PAYMENT");
+
+        when(userRepository.findByFirebaseUid("test_firebase_uid_123")).thenReturn(Optional.of(testUser));
+        when(courtRepository.findByIdForUpdate(testCourt.getId())).thenReturn(Optional.of(testCourt));
+        when(bookingRepository.countOverlappingBookings(any(), any(), any())).thenReturn(0L);
+        when(bookingRepository.save(any(Booking.class))).thenAnswer(inv -> {
+            Booking b = inv.getArgument(0);
+            b.setId(UUID.randomUUID());
+            return b;
+        });
+
+        BookingCreateResponse res = bookingService.createBooking("test_firebase_uid_123", request);
+
+        verify(courtRepository).findByIdForUpdate(testCourt.getId());     // court bị khóa khi tạo đơn
+        verify(courtRepository, never()).findById(any());
+        assertEquals(0, res.getTotalAmount().compareTo(res.getDepositAmount()), "Trả full: phải trả = tổng");
+    }
+
+    // ===== Bug #4: doanh thu phải gồm cả đơn đã đánh giá (REVIEWED) =====
+    @Test
+    @SuppressWarnings("unchecked")
+    void getRevenueStats_IncludesReviewedBookings() {
+        Booking reviewed = new Booking();
+        reviewed.setStartTime(LocalDateTime.of(2026, 12, 1, 18, 0));
+        reviewed.setTotalAmount(new BigDecimal("150000.00"));
+        reviewed.setStatus(BookingStatus.REVIEWED);
+
+        when(userRepository.findByFirebaseUid("test_firebase_uid_123")).thenReturn(Optional.of(testUser));
+        when(bookingRepository.findByOwnerWithFilter(eq(testUser.getId()), isNull(), anyList(), isNull(), isNull()))
+                .thenReturn(List.of(reviewed));
+
+        List<Map<String, Object>> stats = bookingService.getRevenueStats("test_firebase_uid_123", null, null);
+
+        org.mockito.ArgumentCaptor<List<BookingStatus>> captor = org.mockito.ArgumentCaptor.forClass(List.class);
+        verify(bookingRepository).findByOwnerWithFilter(eq(testUser.getId()), isNull(), captor.capture(), isNull(), isNull());
+        assertTrue(captor.getValue().containsAll(List.of(BookingStatus.CONFIRMED, BookingStatus.COMPLETED, BookingStatus.REVIEWED)));
+        assertEquals(1, stats.size());
+        assertEquals(0, new BigDecimal("150000").compareTo((BigDecimal) stats.get(0).get("value")));
+    }
+
+    // ===== Bug #5 / #6: chặn đặt ở venue chưa duyệt và ngoài giờ mở cửa =====
+
+    private BookingCreateRequest requestAt(LocalDateTime start, LocalDateTime end) {
+        BookingCreateRequest r = new BookingCreateRequest();
+        r.setCourtId(testCourt.getId());
+        r.setStartTime(start);
+        r.setEndTime(end);
+        r.setPaymentOption("DEPOSIT");
+        return r;
+    }
+
+    private void stubCreateUpToLock() {
+        when(userRepository.findByFirebaseUid("test_firebase_uid_123")).thenReturn(Optional.of(testUser));
+        when(courtRepository.findByIdForUpdate(testCourt.getId())).thenReturn(Optional.of(testCourt));
+    }
+
+    @Test
+    void createBooking_VenueNotApproved_Rejected() {
+        testVenue.setIsActive(false);
+        stubCreateUpToLock();
+        LocalDateTime d = LocalDate.now().plusDays(2).atTime(9, 0);
+
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
+                () -> bookingService.createBooking("test_firebase_uid_123", requestAt(d, d.plusHours(1))));
+        assertTrue(ex.getMessage().contains("chưa được duyệt"));
+        verify(bookingRepository, never()).save(any());
+    }
+
+    @Test
+    void createBooking_OutsideOpeningHours_Rejected() {
+        testVenue.setOpenTime(java.time.LocalTime.of(5, 0));
+        testVenue.setCloseTime(java.time.LocalTime.of(23, 0));
+        stubCreateUpToLock();
+        LocalDate day = LocalDate.now().plusDays(2);
+
+        // 02:00-03:00: trước giờ mở cửa
+        assertThrows(IllegalArgumentException.class,
+                () -> bookingService.createBooking("test_firebase_uid_123", requestAt(day.atTime(2, 0), day.atTime(3, 0))));
+        // 22:30-23:30: vượt giờ đóng cửa
+        assertThrows(IllegalArgumentException.class,
+                () -> bookingService.createBooking("test_firebase_uid_123", requestAt(day.atTime(22, 30), day.atTime(23, 30))));
+        verify(bookingRepository, never()).save(any());
+    }
+
+    @Test
+    void createBooking_InsideOpeningHours_EdgesAllowed() {
+        testVenue.setOpenTime(java.time.LocalTime.of(5, 0));
+        testVenue.setCloseTime(java.time.LocalTime.of(23, 0));
+        stubCreateUpToLock();
+        when(bookingRepository.countOverlappingBookings(any(), any(), any())).thenReturn(0L);
+        when(bookingRepository.save(any(Booking.class))).thenAnswer(inv -> inv.getArgument(0));
+        LocalDate day = LocalDate.now().plusDays(2);
+
+        // đúng 05:00 mở cửa và kết thúc đúng 23:00 đóng cửa → hợp lệ
+        assertNotNull(bookingService.createBooking("test_firebase_uid_123", requestAt(day.atTime(5, 0), day.atTime(6, 0))));
+        assertNotNull(bookingService.createBooking("test_firebase_uid_123", requestAt(day.atTime(22, 0), day.atTime(23, 0))));
+    }
+
+    @Test
+    void createBooking_OvernightVenue_AllowsAfterMidnight() {
+        testVenue.setOpenTime(java.time.LocalTime.of(18, 0));   // mở 18:00 → 02:00 hôm sau
+        testVenue.setCloseTime(java.time.LocalTime.of(2, 0));
+        stubCreateUpToLock();
+        when(bookingRepository.countOverlappingBookings(any(), any(), any())).thenReturn(0L);
+        when(bookingRepository.save(any(Booking.class))).thenAnswer(inv -> inv.getArgument(0));
+        LocalDate day = LocalDate.now().plusDays(2);
+
+        assertNotNull(bookingService.createBooking("test_firebase_uid_123", requestAt(day.atTime(1, 0), day.atTime(2, 0))));
+        assertThrows(IllegalArgumentException.class,
+                () -> bookingService.createBooking("test_firebase_uid_123", requestAt(day.atTime(3, 0), day.atTime(4, 0))));
+    }
+
+    // ===== Bug #7: lịch trống phải hiển thị giá giờ vàng như lúc tính tiền =====
+    @Test
+    void getAvailability_ShowsPeakPrice_AndFollowsOpeningHours() {
+        testVenue.setOpenTime(java.time.LocalTime.of(6, 0));
+        testVenue.setCloseTime(java.time.LocalTime.of(22, 0));
+        testVenue.setPricingConfig(List.of(new PricingRule(java.time.LocalTime.of(17, 0), java.time.LocalTime.of(22, 0), new BigDecimal("300000"))));
+        when(courtRepository.findById(testCourt.getId())).thenReturn(Optional.of(testCourt));
+        when(bookingRepository.findByCourtAndDateRange(eq(testCourt.getId()), any(), any())).thenReturn(Collections.emptyList());
+
+        List<TimeSlotResponse> slots = bookingService.getAvailability(testCourt.getId(), LocalDate.now().plusDays(2));
+
+        assertEquals(32, slots.size(), "06:00-22:00 = 32 ô 30 phút");
+        assertEquals("06:00", slots.get(0).getTime());
+        assertEquals("22:00", slots.get(slots.size() - 1).getEndTime());
+        BigDecimal p1630 = slots.stream().filter(s -> s.getTime().equals("16:30")).findFirst().orElseThrow().getPrice();
+        BigDecimal p1700 = slots.stream().filter(s -> s.getTime().equals("17:00")).findFirst().orElseThrow().getPrice();
+        assertEquals(0, new BigDecimal("100000").compareTo(p1630), "giờ thường: 200k/h → 100k/ô");
+        assertEquals(0, new BigDecimal("150000").compareTo(p1700), "giờ vàng: 300k/h → 150k/ô");
+    }
+
+    // ===== Bug #8: voucher giới hạn venue =====
+    @Test
+    void applyVoucher_RestrictedToOtherVenue_NotApplicable() {
+        Venue other = new Venue();
+        other.setId(UUID.randomUUID());
+        Voucher v = percentVoucher("VA", "10");
+        v.setVenues(new ArrayList<>(List.of(other)));
+        stubApplyVoucher(v);
+        BigDecimal before = testBooking.getTotalAmount();
+
+        BookingApplyVoucherRequest req = new BookingApplyVoucherRequest();
+        req.setVoucherCode("VA");
+        RuntimeException ex = assertThrows(RuntimeException.class,
+                () -> bookingService.applyVoucher("test_firebase_uid_123", bookingId, req));
+        assertEquals("VOUCHER_NOT_APPLICABLE", ex.getMessage());
+        assertEquals(0, before.compareTo(testBooking.getTotalAmount()));
+        verify(voucherRedemptionRepository, never()).save(any());
+    }
+
+    @Test
+    void applyVoucher_RestrictedToThisVenue_Applies() {
+        Voucher v = percentVoucher("VA", "10");
+        v.setVenues(new ArrayList<>(List.of(testVenue)));
+        stubApplyVoucher(v);
+
+        BookingApplyVoucherRequest req = new BookingApplyVoucherRequest();
+        req.setVoucherCode("VA");
+        bookingService.applyVoucher("test_firebase_uid_123", bookingId, req);
+
+        assertEquals(0, new BigDecimal("180000").compareTo(testBooking.getTotalAmount()));
     }
 }

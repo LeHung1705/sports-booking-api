@@ -30,6 +30,7 @@ public class AdminService {
     private final UserRepository userRepository;
     private final VenueRepository venueRepository;
     private final ApplicationEventPublisher eventPublisher;
+    private final VenueService venueService;
 
     public Map<String, Long> getStats() {
         Map<String, Long> stats = new HashMap<>();
@@ -55,11 +56,13 @@ public class AdminService {
         Venue venue = venueRepository.findById(venueId)
                 .orElseThrow(() -> new RuntimeException("Venue not found"));
 
-        // Notify first before deleting (so we have the data)
+        // Notify first before deleting (so we have the data). Nếu xóa thất bại, transaction rollback
+        // nên thông báo không được gửi.
         eventPublisher.publishEvent(new VenueEvent(this, venue, NotificationType.VENUE_REJECTED));
 
-        // Delete the venue (so it doesn't appear in lists)
-        venueRepository.delete(venue);
+        // Bug #9: xóa kèm court / liên kết voucher (trước đây lỗi khóa ngoại khi venue đã có court).
+        // Venue đã có booking → IllegalStateException("VENUE_HAS_BOOKINGS")
+        venueService.removeVenueCompletely(venue);
     }
 
     public List<Venue> getPendingVenues() {

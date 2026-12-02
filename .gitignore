@@ -34,3 +34,6 @@ build/
 
 # Firebase credentials
 src/main/resources/firebase-service-account.json
+
+# Tai khoan test do docs/scripts/seed-ui-test.ps1 tao (moi may khac nhau)
+ui-test-accounts.txt

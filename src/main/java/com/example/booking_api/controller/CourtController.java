@@ -7,6 +7,7 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -54,33 +55,36 @@ public class CourtController {
         return ResponseEntity.ok(bookingService.getAvailability(courtId, date));
     }
 
+    // Thêm / sửa / xóa court: chỉ chủ venue (hoặc ADMIN) — kiểm tra trong CourtService
     @PreAuthorize("hasRole('OWNER')")
     @PostMapping
     public ResponseEntity<CourtResponse> createCourt(
+            @AuthenticationPrincipal String firebaseUid,
             @PathVariable UUID venueId,
             @Valid @RequestBody CourtRequest request
     ) {
-        return ResponseEntity.ok(courtService.createCourt(venueId, request));
+        return ResponseEntity.ok(courtService.createCourt(firebaseUid, venueId, request));
     }
 
-    // Các method Update và Delete giữ nguyên
     @PreAuthorize("hasRole('OWNER')")
     @PutMapping("/{courtId}")
     public ResponseEntity<CourtResponse> updateCourt(
+            @AuthenticationPrincipal String firebaseUid,
             @PathVariable UUID venueId,
             @PathVariable UUID courtId,
             @Valid @RequestBody CourtRequest request
     ) {
-        return ResponseEntity.ok(courtService.updateCourt(venueId, courtId, request));
+        return ResponseEntity.ok(courtService.updateCourt(firebaseUid, venueId, courtId, request));
     }
 
     @PreAuthorize("hasRole('OWNER')")
     @DeleteMapping("/{courtId}")
     public ResponseEntity<Void> deleteCourt(
+            @AuthenticationPrincipal String firebaseUid,
             @PathVariable UUID venueId,
             @PathVariable UUID courtId
     ) {
-        courtService.deleteCourt(venueId, courtId);
+        courtService.deleteCourt(firebaseUid, venueId, courtId);
         return ResponseEntity.noContent().build();
     }
 }

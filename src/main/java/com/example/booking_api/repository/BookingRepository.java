@@ -122,4 +122,7 @@ public interface BookingRepository extends JpaRepository<Booking, UUID> {
     List<Booking> findByStatusAndCreatedAtBefore(BookingStatus status, LocalDateTime createdAt);
 
     List<Booking> findByStatusAndEndTimeBefore(BookingStatus status, LocalDateTime endTime);
+
+    /** Venue đã có booking (bất kỳ trạng thái) → không được xóa cứng (giữ lịch sử, doanh thu, hoàn tiền). */
+    boolean existsByCourt_Venue_Id(UUID venueId);
 }

@@ -26,6 +26,7 @@ public class VenueService {
     private final ReviewRepository reviewRepository;
     private final CourtRepository courtRepository;   // Từ nhánh main
     private final BookingRepository bookingRepository; // Từ nhánh test-feat
+    private final VoucherRepository voucherRepository;
     private final ApplicationEventPublisher eventPublisher;
 
     @Transactional // 👈 THÊM DÒNG NÀY ĐỂ TRIGGER EVENT LISTENER
@@ -299,6 +300,7 @@ public class VenueService {
                 .build();
     }
 
+    @Transactional
     public void deleteVenue(String firebaseUid, UUID venueId) {
         User user = userRepository.findByFirebaseUid(firebaseUid).orElseThrow(() -> new RuntimeException("User not found"));
         Venue venue = venueRepository.findById(venueId).orElseThrow(() -> new RuntimeException("Venue not found"));
@@ -312,7 +314,25 @@ public class VenueService {
             throw new SecurityException("Not allowed");
         }
 
-        venueRepository.delete(venue);
+        removeVenueCompletely(venue);
+    }
+
+    /**
+     * Bug #9: xóa venue cùng dữ liệu phụ thuộc (court, liên kết voucher, giá giờ vàng).
+     * Trước đây xóa thẳng venue → lỗi khóa ngoại (courts.venue_id) và trả câu SQL thô cho client.
+     * Venue đã có booking thì KHÔNG xóa (mất lịch sử đặt, doanh thu, hoàn tiền) → VENUE_HAS_BOOKINGS (409).
+     */
+    @Transactional
+    public void removeVenueCompletely(Venue venue) {
+        if (bookingRepository.existsByCourt_Venue_Id(venue.getId())) {
+            throw new IllegalStateException("VENUE_HAS_BOOKINGS");
+        }
+        for (Voucher voucher : voucherRepository.findAllByVenues_Id(venue.getId())) {
+            voucher.getVenues().removeIf(v -> v.getId().equals(venue.getId()));
+            voucherRepository.save(voucher);
+        }
+        courtRepository.deleteAll(courtRepository.findByVenueId(venue.getId()));
+        venueRepository.delete(venue);   // venue_pricing_config (ElementCollection) được Hibernate xóa theo
     }
 
     // --- NEW METHOD FROM TEST-FEAT: Availability ---
@@ -326,8 +346,8 @@ public class VenueService {
 
         // 1. Get all bookings for this venue on this date
         // REFACTOR: Use LocalDateTime directly as BookingRepository now expects LocalDateTime
-        LocalDateTime startOfDay = date.atStartOfDay();
-        LocalDateTime endOfDay = date.plusDays(1).atStartOfDay();
+        LocalDateTime startOfDay = VenueSchedule.windowStart(venue, date);
+        LocalDateTime endOfDay = VenueSchedule.windowEnd(venue, date);
         List<Booking> bookings = bookingRepository.findByVenueAndDateRange(venueId, startOfDay, endOfDay);
 
         System.out.println("Found " + bookings.size() + " bookings for venue");
@@ -344,24 +364,20 @@ public class VenueService {
                 .toList();
 
         // 3. Generate 30-minute slots
-        LocalTime openTime = venue.getOpenTime() != null ? venue.getOpenTime() : LocalTime.of(5, 0);
-        LocalTime closeTime = venue.getCloseTime() != null ? venue.getCloseTime() : LocalTime.of(23, 0);
-
+        // Khung giờ theo giờ mở cửa (hỗ trợ cả venue mở qua đêm / 24h, cùng quy ước với lúc đặt)
         java.time.format.DateTimeFormatter formatter = java.time.format.DateTimeFormatter.ofPattern("HH:mm");
 
         List<VenueAvailabilityResponse.CourtAvailability> courtAvailabilities = courts.stream().map(court -> {
             List<VenueAvailabilityResponse.TimeSlot> slots = new ArrayList<>();
-            LocalTime current = openTime;
 
-            while (current.isBefore(closeTime)) {
+            for (LocalDateTime cursor = startOfDay; cursor.isBefore(endOfDay); cursor = cursor.plusMinutes(30)) {
+                LocalTime current = cursor.toLocalTime();
                 LocalTime next = current.plusMinutes(30);
-                // REFACTOR: Use LocalDateTime directly
-                LocalDateTime slotStart = LocalDateTime.of(date, current);
-                LocalDateTime slotEnd = LocalDateTime.of(date, next);
+                LocalDateTime slotStart = cursor;
+                LocalDateTime slotEnd = cursor.plusMinutes(30);
 
-                // Check price for 30-min slot
-                BigDecimal pricePerHour = getPriceForSlot(venue, current, next);
-                if (pricePerHour == null) pricePerHour = court.getPricePerHour();
+                // Giá ô: cùng công thức với lúc tính tiền booking
+                BigDecimal pricePerHour = VenueSchedule.pricePerHourAt(venue, court, current);
 
                 // Calculate 30-min price (half of hourly rate)
                 BigDecimal slotPrice = pricePerHour.divide(BigDecimal.valueOf(2), 2, java.math.RoundingMode.HALF_UP);
@@ -382,8 +398,6 @@ public class VenueService {
                         .price(slotPrice)    // 30-min price
                         .status(isBooked ? "booked" : "available")
                         .build());
-
-                current = next;
             }
 
             System.out.println(String.format("Court %s: generated %d slots", court.getName(), slots.size()));
@@ -402,17 +416,6 @@ public class VenueService {
                 .venueName(venue.getName())
                 .courts(courtAvailabilities)
                 .build();
-    }
-
-    private BigDecimal getPriceForSlot(Venue venue, LocalTime start, LocalTime end) {
-        if (venue.getPricingConfig() == null) return null;
-
-        for (PricingRule rule : venue.getPricingConfig()) {
-            if (!start.isBefore(rule.getStartTime()) && !end.isAfter(rule.getEndTime())) {
-                return rule.getPricePerHour();
-            }
-        }
-        return null;
     }
 
     private String nullIfBlank(String s) {

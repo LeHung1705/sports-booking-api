@@ -134,6 +134,13 @@ public class VenueController {
                     "message", "You are not allowed to delete this venue"
             ));
 
+        } catch (IllegalStateException e) {
+            if ("VENUE_HAS_BOOKINGS".equals(e.getMessage())) {
+                return ResponseEntity.status(409).body(Map.of(
+                        "message", "Sân đã có lịch đặt nên không thể xóa"
+                ));
+            }
+            return ResponseEntity.badRequest().body(Map.of("message", "Không thể xóa sân"));
         } catch (RuntimeException e) {
             String msg = e.getMessage();
             if ("Venue not found".equals(msg)) {
@@ -146,8 +153,9 @@ public class VenueController {
                         "message", "User not found"
                 ));
             }
+            // Không trả e.getMessage() thô (có thể chứa câu SQL)
             return ResponseEntity.badRequest().body(Map.of(
-                    "message", msg
+                    "message", "Không thể xóa sân"
             ));
         }
     }
