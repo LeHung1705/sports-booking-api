@@ -5,8 +5,10 @@ import com.example.booking_api.dto.voucher.*;
 import com.example.booking_api.entity.*;
 import com.example.booking_api.entity.enums.VoucherType;
 import com.example.booking_api.repository.*;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -39,12 +41,12 @@ public class VoucherService {
     /* ===== OWNER CRUD ===== */
 
     @Transactional
-    public Voucher createForOwner(String firebaseUid, VoucherRequest req) {
+    public VoucherResponse createForOwner(String firebaseUid, VoucherRequest req) {
         if (req.getCode() == null || req.getCode().isBlank()) {
             throw new IllegalArgumentException("Code is required");
         }
         if (voucherRepository.existsByCodeIgnoreCase(req.getCode())) {
-            throw new IllegalArgumentException("Code already exists");
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Mã voucher đã tồn tại");
         }
 
         User owner = userRepository.findByFirebaseUid(firebaseUid)
@@ -74,7 +76,7 @@ public class VoucherService {
             v.setVenues(ownedVenues);
         }
         // 👆 [HẾT PHẦN BỔ SUNG]
-        return voucherRepository.save(v);
+        return toResponse(voucherRepository.save(v));
     }
 
     @Transactional
@@ -121,8 +123,11 @@ public class VoucherService {
 
         List<Voucher> vouchers = voucherRepository.findAllByOwner_Id(owner.getId());
 
-        // Map từ Entity sang DTO
-        return vouchers.stream().map(v -> VoucherResponse.builder()
+        return vouchers.stream().map(this::toResponse).toList();
+    }
+
+    private VoucherResponse toResponse(Voucher v) {
+        return VoucherResponse.builder()
                 .id(v.getId())
                 .code(v.getCode())
                 .type(v.getType())
@@ -133,8 +138,7 @@ public class VoucherService {
                 .usageLimit(v.getUsageLimit())
                 .usedCount(v.getUsedCount())
                 .active(v.getActive())
-                .build()
-        ).toList();
+                .build();
     }
 
     @Transactional

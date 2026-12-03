@@ -29,7 +29,7 @@ public class OwnerVoucherController {
 
     @PreAuthorize("hasRole('OWNER')")
     @PostMapping
-    public ResponseEntity<Voucher> create(@RequestBody VoucherRequest req) {
+    public ResponseEntity<VoucherResponse> create(@RequestBody VoucherRequest req) {
         return ResponseEntity.ok(voucherService.createForOwner(currentUid(), req));
     }
 
