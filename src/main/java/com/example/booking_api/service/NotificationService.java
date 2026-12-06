@@ -139,12 +139,16 @@ public class NotificationService {
         return notificationRepository.findByUserIdOrderByCreatedAtDesc(user.getId());
     }
     // Hàm xử lý đánh dấu 1 cái
-    public void markAsRead(UUID id) {
-        Notification notification = notificationRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("Notification not found"));
-
+    /** Đánh dấu đã đọc nếu thông báo thuộc về người đang đăng nhập. Trả false nếu không tồn tại hoặc của người khác. */
+    public boolean markAsRead(UUID id, String firebaseUid) {
+        User user = userRepository.findByFirebaseUid(firebaseUid).orElse(null);
+        Notification notification = notificationRepository.findById(id).orElse(null);
+        if (user == null || notification == null || !user.getId().equals(notification.getUserId())) {
+            return false;
+        }
         notification.setRead(true); // set is_read = true
         notificationRepository.save(notification);
+        return true;
     }
 
     // Hàm xử lý đánh dấu tất cả (Optional)

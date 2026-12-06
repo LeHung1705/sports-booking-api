@@ -217,6 +217,10 @@ public class VenueService {
                 .bankAccountName(venue.getBankAccountName())
                 .openTime(venue.getOpenTime())
                 .closeTime(venue.getCloseTime())
+                .pricingConfig(venue.getPricingConfig() == null ? List.of()
+                        : venue.getPricingConfig().stream()
+                                .sorted(java.util.Comparator.comparing(PricingRule::getStartTime))
+                                .map(PricingRuleDto::from).toList())
                 .avgRating(avgRating)
                 .reviewCount(reviewCount)
                 .courts(venue.getCourts() == null ? List.of()
@@ -244,6 +248,7 @@ public class VenueService {
                 .build();
     }
 
+    @Transactional
     public VenueResponse updateVenue(String firebaseUid, UUID venueId, VenueUpdateRequest req) {
         User owner = userRepository.findByFirebaseUid(firebaseUid)
                 .orElseThrow(() -> new RuntimeException("User not found"));
@@ -268,6 +273,16 @@ public class VenueService {
         if (req.getBankAccountName() != null) venue.setBankAccountName(req.getBankAccountName());
         if (req.getOpenTime() != null) venue.setOpenTime(req.getOpenTime());
         if (req.getCloseTime() != null) venue.setCloseTime(req.getCloseTime());
+        if (req.getPricingConfig() != null) {
+            List<PricingRule> rules = req.getPricingConfig().stream().map(PricingRuleDto::toEntity).toList();
+            VenueSchedule.validatePricingRules(rules); // sai → IllegalArgumentException → 400 kèm thông báo
+            if (venue.getPricingConfig() == null) {
+                venue.setPricingConfig(new ArrayList<>(rules));
+            } else {
+                venue.getPricingConfig().clear();
+                venue.getPricingConfig().addAll(rules);
+            }
+        }
 
         // Venue uses OffsetDateTime for now, assuming not refactored yet.
         // If Venue was refactored, this should be LocalDateTime.now()

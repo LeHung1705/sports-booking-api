@@ -30,7 +30,7 @@ Mẹo: copy-dán email thay vì gõ tay, vì iPhone hay thêm dấu cách vào c
 
 | # | Thao tác | Phải thấy | OK |
 |---|---|---|---|
-| A1 | Màn đăng nhập: nhập email NGƯỜI DÙNG + mật khẩu **sai** | Báo lỗi, không vào được app | [ ] |
+| A1 | Màn đăng nhập: nhập email NGƯỜI DÙNG + mật khẩu **sai** | Thông báo **"Email hoặc mật khẩu không đúng"**, vẫn ở màn đăng nhập, email vừa gõ **không bị xóa** | [ ] |
 | A2 | Bấm sang màn **Đăng ký**, bỏ trống mật khẩu, bấm **Đăng Ký** | Báo thiếu thông tin, không tạo tài khoản | [ ] |
 | A3 | Đăng nhập NGƯỜI DÙNG với mật khẩu **đúng** | Vào app, có 4 tab dưới: **Trang chủ · Bản đồ · Thông báo · Tài khoản** | [ ] |
 
@@ -78,6 +78,11 @@ Mẹo: copy-dán email thay vì gõ tay, vì iPhone hay thêm dấu cách vào c
 | O8 | **Sân của tôi** → tạo sân mới tên **"San Checklist"**, điền đủ: địa chỉ, SĐT, ngân hàng, giờ mở/đóng cửa | Tạo thành công, sân có nhãn **Đang chờ duyệt** | [ ] |
 | O9 | Mở "San Checklist" → **thêm sân con (court)**: tên, môn, giá | Sân con hiện trong danh sách | [ ] |
 | O10 | 🔁 NGƯỜI DÙNG tìm "San Checklist" | **Không thấy**, vì sân chưa được duyệt | [ ] |
+| O11 | **Sân của tôi** → mở **Sân chính** → bấm nút **bút chì** (góc trên phải hoặc nút tròn góc dưới) → kéo xuống mục **Giờ vàng** | Đã có sẵn 1 khung **17:00 – 22:00, giá 200000** (do seed tạo) | [ ] |
+| O12 | Sửa khung đó thành **18:00 – 22:00**, giá **300000** → **Lưu thay đổi** | Báo cập nhật thành công | [ ] |
+| O13 | 🔁 NGƯỜI DÙNG mở lịch **ngày mai** của Sân chính | Ô **17:00, 17:30** về giá thường **50.000đ**; ô **18:00 đến 21:30** giá **150.000đ** | [ ] |
+| O14 | 🔁 CHỦ SÂN thêm khung **19:00 – 21:00** (chồng lên khung 18:00 – 22:00) → Lưu | Báo lỗi **"... bị chồng lên khung khác"**, không lưu | [ ] |
+| O15 | Xóa khung lỗi vừa thêm, sửa khung còn lại về **17:00 – 22:00, giá 200000** → Lưu | Lưu thành công (trả lại như ban đầu để các bước khác đúng giá) | [ ] |
 
 ## D. Admin
 
@@ -99,7 +104,6 @@ Mẹo: copy-dán email thay vì gõ tay, vì iPhone hay thêm dấu cách vào c
 - **Thông báo đẩy** (hiện ở màn hình khóa) không chạy trong Expo Go. Thông báo trong **tab Thông báo** thì vẫn phải có.
 - Thanh toán là **giả lập**: mã QR VietQR + nút "Tôi đã thanh toán", không có tiền thật.
 - Màn hình "This is the developer menu…" chỉ là giới thiệu của Expo Go, bấm **Continue** để đóng. Lắc điện thoại sẽ mở menu này (có nút **Reload** để tải lại app).
-- Bug nhẹ đã biết: sai mật khẩu chỉ báo "Login failed".
 
 ## Mẫu báo lỗi (gửi kèm ảnh chụp)
 

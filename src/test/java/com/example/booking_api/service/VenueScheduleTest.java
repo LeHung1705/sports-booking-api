@@ -69,4 +69,38 @@ class VenueScheduleTest {
         assertEquals(new BigDecimal("200000"), VenueSchedule.pricePerHourAt(v, c, LocalTime.of(21, 30)));
         assertEquals(new BigDecimal("100000"), VenueSchedule.pricePerHourAt(v, c, LocalTime.of(22, 0)));
     }
+
+    private static PricingRule rule(String start, String end, long price) {
+        return new PricingRule(LocalTime.parse(start), LocalTime.parse(end), BigDecimal.valueOf(price));
+    }
+
+    @Test
+    void goldenHourEndingAtMidnight_AppliesUntilEndOfDay() {
+        Venue v = venue("05:00", "00:00");
+        v.setPricingConfig(List.of(rule("18:00", "00:00", 200000)));
+        Court c = new Court();
+        c.setPricePerHour(new BigDecimal("100000"));
+        assertEquals(new BigDecimal("100000"), VenueSchedule.pricePerHourAt(v, c, LocalTime.of(17, 30)));
+        assertEquals(new BigDecimal("200000"), VenueSchedule.pricePerHourAt(v, c, LocalTime.of(18, 0)));
+        assertEquals(new BigDecimal("200000"), VenueSchedule.pricePerHourAt(v, c, LocalTime.of(23, 30)));
+    }
+
+    @Test
+    void validatePricingRules_AcceptsValidAndRejectsBadRules() {
+        assertDoesNotThrow(() -> VenueSchedule.validatePricingRules(List.of(
+                rule("17:00", "19:00", 150000), rule("19:00", "22:00", 200000), rule("22:00", "00:00", 120000))));
+        assertDoesNotThrow(() -> VenueSchedule.validatePricingRules(List.of()));
+
+        IllegalArgumentException e1 = assertThrows(IllegalArgumentException.class,
+                () -> VenueSchedule.validatePricingRules(List.of(rule("20:00", "18:00", 150000))));
+        assertTrue(e1.getMessage().contains("giờ bắt đầu phải trước giờ kết thúc"));
+
+        IllegalArgumentException e2 = assertThrows(IllegalArgumentException.class,
+                () -> VenueSchedule.validatePricingRules(List.of(rule("17:00", "20:00", 1), rule("19:00", "22:00", 1))));
+        assertTrue(e2.getMessage().contains("chồng"));
+
+        IllegalArgumentException e3 = assertThrows(IllegalArgumentException.class,
+                () -> VenueSchedule.validatePricingRules(List.of(rule("17:15", "20:00", 1))));
+        assertTrue(e3.getMessage().contains(":30"));
+    }
 }

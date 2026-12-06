@@ -58,4 +58,11 @@ public class VenueUpdateRequest {
 
     @com.fasterxml.jackson.annotation.JsonFormat(shape = com.fasterxml.jackson.annotation.JsonFormat.Shape.STRING, pattern = "HH:mm")
     private java.time.LocalTime closeTime;
+
+    /**
+     * Khung giờ vàng. null = giữ nguyên; [] = xóa hết; danh sách = thay toàn bộ.
+     * Mỗi khung phải có giờ bắt đầu < giờ kết thúc và không chồng lên nhau.
+     */
+    @jakarta.validation.Valid
+    private java.util.List<PricingRuleDto> pricingConfig;
 }

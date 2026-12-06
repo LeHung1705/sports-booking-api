@@ -58,15 +58,49 @@ public final class VenueSchedule {
         return false;
     }
 
-    /** Giá/giờ áp dụng cho ô bắt đầu lúc slotStart: giờ vàng (pricingConfig) nếu có, ngược lại giá court. */
+    /**
+     * Giá/giờ áp dụng cho ô bắt đầu lúc slotStart: giờ vàng (pricingConfig) nếu có, ngược lại giá court.
+     * Khung giờ vàng có endTime = 00:00 nghĩa là đến hết ngày (ví dụ 18:00–00:00).
+     */
     public static BigDecimal pricePerHourAt(Venue venue, Court court, LocalTime slotStart) {
         if (venue.getPricingConfig() != null) {
             for (PricingRule rule : venue.getPricingConfig()) {
-                if (!slotStart.isBefore(rule.getStartTime()) && slotStart.isBefore(rule.getEndTime())) {
+                boolean afterStart = !slotStart.isBefore(rule.getStartTime());
+                boolean beforeEnd = LocalTime.MIDNIGHT.equals(rule.getEndTime()) || slotStart.isBefore(rule.getEndTime());
+                if (afterStart && beforeEnd) {
                     return rule.getPricePerHour();
                 }
             }
         }
         return court.getPricePerHour();
+    }
+
+    /**
+     * Kiểm tra danh sách khung giờ vàng trước khi lưu. Ném IllegalArgumentException (thông báo tiếng Việt) nếu:
+     * giờ bắt đầu >= giờ kết thúc (trừ kết thúc 00:00 = hết ngày), giờ không tròn 30 phút, hoặc các khung chồng nhau.
+     */
+    public static void validatePricingRules(java.util.List<PricingRule> rules) {
+        java.util.List<PricingRule> sorted = new java.util.ArrayList<>(rules);
+        sorted.sort(java.util.Comparator.comparing(PricingRule::getStartTime));
+        LocalTime prevEnd = null;
+        for (PricingRule r : sorted) {
+            String label = fmt(r.getStartTime()) + " - " + fmt(r.getEndTime());
+            boolean toMidnight = LocalTime.MIDNIGHT.equals(r.getEndTime());
+            if (!toMidnight && !r.getStartTime().isBefore(r.getEndTime())) {
+                throw new IllegalArgumentException("Khung giờ vàng " + label + ": giờ bắt đầu phải trước giờ kết thúc");
+            }
+            if (r.getStartTime().getMinute() % 30 != 0 || r.getEndTime().getMinute() % 30 != 0
+                    || r.getStartTime().getSecond() != 0 || r.getEndTime().getSecond() != 0) {
+                throw new IllegalArgumentException("Khung giờ vàng " + label + ": giờ phải tròn :00 hoặc :30");
+            }
+            if (prevEnd != null && (LocalTime.MIDNIGHT.equals(prevEnd) || r.getStartTime().isBefore(prevEnd))) {
+                throw new IllegalArgumentException("Khung giờ vàng " + label + " bị chồng lên khung khác");
+            }
+            prevEnd = r.getEndTime();
+        }
+    }
+
+    private static String fmt(LocalTime t) {
+        return String.format("%02d:%02d", t.getHour(), t.getMinute());
     }
 }

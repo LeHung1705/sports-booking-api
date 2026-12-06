@@ -37,14 +37,9 @@ public class AuthController {
 
     @PostMapping("/login")
     public ResponseEntity<?> login(@RequestBody LoginRequest request) {
-        try {
-            return ResponseEntity.ok(authService.login(request));
-        } catch (RuntimeException e) {
-            if (e.getMessage().contains("401"))
-                return ResponseEntity.status(401).body("Sai thông tin đăng nhập");
-            else
-                return ResponseEntity.badRequest().body("Thiếu dữ liệu hoặc lỗi khác");
-        }
+        // Lỗi (400 thiếu dữ liệu, 401 sai email/mật khẩu, 429 sai quá nhiều lần...) do AuthService ném ra
+        // và GlobalExceptionHandler trả về dạng {"message": "..."} để app hiển thị.
+        return ResponseEntity.ok(authService.login(request));
     }
 
     /**

@@ -9,7 +9,11 @@ import com.google.firebase.auth.UserRecord;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.crypto.password.PasswordEncoder; // [FIX 2] Thêm import này
 import org.springframework.stereotype.Service;
+import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestTemplate;
+import org.springframework.web.server.ResponseStatusException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
@@ -23,6 +27,8 @@ import java.util.Map;
 @Service
 @RequiredArgsConstructor
 public class AuthService {
+
+    private static final Logger log = LoggerFactory.getLogger(AuthService.class);
 
     private final UserRepository userRepository;
 
@@ -92,12 +98,20 @@ public class AuthService {
         );
     }
 
+    /**
+     * Đăng nhập qua Firebase. Lỗi trả về dạng ResponseStatusException để GlobalExceptionHandler
+     * đổi thành {"message": ...}:
+     *  - thiếu email/mật khẩu → 400
+     *  - sai email/mật khẩu (hoặc tài khoản chưa có trong hệ thống) → 401
+     *  - tài khoản bị khóa → 403, đăng nhập sai quá nhiều lần → 429
+     *  - lỗi khác (mạng, Firebase) → 503
+     */
     public LoginResponse login(LoginRequest request) {
+        if (request.getEmail() == null || request.getEmail().isBlank()
+                || request.getPassword() == null || request.getPassword().isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Vui lòng nhập email và mật khẩu");
+        }
         try {
-            if (request.getEmail() == null || request.getPassword() == null) {
-                throw new IllegalArgumentException("Missing email or password");
-            }
-
             String firebaseLoginUrl =
                     "https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=" + firebaseApiKey;
 
@@ -113,7 +127,7 @@ public class AuthService {
             // String localId = (String) response.get("localId"); // Không dùng biến này thì comment lại cho đỡ warning
 
             User user = userRepository.findByEmail(request.getEmail())
-                    .orElseThrow(() -> new RuntimeException("User not found"));
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, WRONG_CREDENTIALS));
 
             Map<String, Object> userInfo = new HashMap<>();
             userInfo.put("email", user.getEmail());
@@ -127,10 +141,32 @@ public class AuthService {
 
             return new LoginResponse(idToken, userInfo);
 
+        } catch (ResponseStatusException e) {
+            throw e;
+        } catch (HttpClientErrorException e) {
+            // Firebase trả 400 kèm mã lỗi, ví dụ INVALID_LOGIN_CREDENTIALS, INVALID_PASSWORD, EMAIL_NOT_FOUND
+            String code = e.getResponseBodyAsString();
+            if (code.contains("TOO_MANY_ATTEMPTS_TRY_LATER")) {
+                throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,
+                        "Đăng nhập sai quá nhiều lần, vui lòng thử lại sau ít phút");
+            }
+            if (code.contains("USER_DISABLED")) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Tài khoản đã bị khóa");
+            }
+            if (code.contains("INVALID_LOGIN_CREDENTIALS") || code.contains("INVALID_PASSWORD")
+                    || code.contains("EMAIL_NOT_FOUND") || code.contains("INVALID_EMAIL")) {
+                throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, WRONG_CREDENTIALS);
+            }
+            log.warn("Firebase login failed: {}", code);
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, LOGIN_UNAVAILABLE);
         } catch (Exception e) {
-            throw new RuntimeException("403: Login failed - " + e.getMessage());
+            log.error("Login failed", e);
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, LOGIN_UNAVAILABLE);
         }
     }
+
+    private static final String WRONG_CREDENTIALS = "Email hoặc mật khẩu không đúng";
+    private static final String LOGIN_UNAVAILABLE = "Không thể đăng nhập lúc này, vui lòng thử lại sau";
 
     public ForgotPasswordResponse forgotPassword(ForgotPasswordRequest request) {
         try {

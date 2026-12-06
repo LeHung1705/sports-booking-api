@@ -204,9 +204,9 @@ Trong `e2e-rules.ps1`, mỗi ca ghi **kết quả đúng theo nghiệp vụ**. `
 ### Kết quả ngày 02/12/2026
 | Bộ test | Ban đầu | Sau sửa bug nghiêm trọng (#1–#4) | Sau sửa bug trung bình (#5–#10) |
 |---|---|---|---|
-| Unit test backend (`mvnw package`) | 16/20 (4 ca thiếu mock) | 33/33 | **48/48 PASS** (thêm `VenueScheduleTest` 5, `VenueServiceDeleteTest` 3, `BookingServiceTest` +7) |
+| Unit test backend (`mvnw package`) | 16/20 (4 ca thiếu mock) | 33/33 | **48/48 PASS** (thêm `VenueScheduleTest` 5, `VenueServiceDeleteTest` 3, `BookingServiceTest` +7); sau sửa bug nhẹ (06/12/2026) **50/50** |
 | e2e-flow (luồng chính) | 50/50 (doanh thu rỗng, kỳ vọng sai) | 50/50 | **50/50 PASS** |
-| e2e-rules (quy tắc) | 66/80 | 76/84 | **91/93 PASS**; sau PR #25 (06/12/2026) **92/93**, còn FAIL bug nhẹ #11 (E11) |
+| e2e-rules (quy tắc) | 66/80 | 76/84 | **91/93 PASS**; sau PR #25 **92/93**; sau sửa bug nhẹ #11, #13, #14 (06/12/2026) **109/109 PASS** (thêm E12–E14, P1–P13) |
 
 > Ghi chú script: venue trong e2e-flow và venue `VA24` trong e2e-rules mở **24/24** (`openTime = closeTime = 00:00`) vì có ca đặt theo giờ tương đối (now + 70 giây, now + 4h); nếu dùng 05:00–23:00 thì chạy test ban đêm sẽ bị chặn bởi giờ mở cửa.
 | App: đóng gói Android (`expo export`) | Thành công |
@@ -259,13 +259,13 @@ Dùng các tài khoản này đăng nhập trên app để xem từng màn hình
 
 **Quy ước giờ mở cửa** (`VenueSchedule`): null → 05:00–23:00; `close > open` → trong ngày; `close < open` → qua đêm (vd 18:00–02:00); `open == close` → 24/24. Booking được kết thúc đúng giờ đóng cửa.
 
-### 🟡 Nhẹ
+### 🟡 Nhẹ — ✅ ĐÃ SỬA HẾT 06/12/2026
 | # | Bug | Test |
 |---|---|---|
-| 11 | User khác đánh dấu "đã đọc" được thông báo của người khác | E11 |
+| 11 | ~~User khác đánh dấu "đã đọc" được thông báo của người khác~~ ✅ `NotificationService.markAsRead(id, firebaseUid)` chỉ cho chủ thông báo; người khác hoặc id không tồn tại → 404 | E11, E14 ✅ |
 | 12 | ~~Tạo trùng mã voucher trả 500 thay vì 400/409~~ ✅ đã sửa ở PR #25 (06/12/2026): trả 409 "Mã voucher đã tồn tại" | C6 ✅ |
-| 13 | Sai mật khẩu khi đăng nhập trả 400 "Thiếu dữ liệu hoặc lỗi khác" thay vì 401 | e2e-flow |
-| 14 | Không có API cấu hình giá giờ vàng (`pricingConfig`): chỉ có trong entity, phải chèn DB bằng tay | B16 |
+| 13 | ~~Sai mật khẩu khi đăng nhập trả 400 "Thiếu dữ liệu hoặc lỗi khác" thay vì 401~~ ✅ `AuthService.login` đọc mã lỗi Firebase: thiếu dữ liệu 400, sai email/mật khẩu 401 "Email hoặc mật khẩu không đúng", sai quá nhiều lần 429, khóa 403; app hiện đúng thông báo và không tự chuyển trang khi 401 ở màn đăng nhập | E6, E12, E13, e2e-flow ✅ |
+| 14 | ~~Không có API cấu hình giá giờ vàng~~ ✅ `PUT /venues/{id}` nhận `pricingConfig` (`[{startTime:"17:00", endTime:"22:00", pricePerHour:200000}]`; bỏ trống = giữ nguyên, `[]` = xóa hết; kiểm tra bắt đầu < kết thúc, tròn 30 phút, không chồng nhau; `endTime 00:00` = hết ngày). `GET /venues/{id}` trả `pricingConfig`. App: mục **Giờ vàng** trong màn Chỉnh sửa sân | P1–P13 ✅ |
 
 ### Ràng buộc database (Hibernate tự tạo)
 - **Khóa ngoại** (đều `NO ACTION`, không cascade): bookings → courts/users, courts → venues, venues → users, payments/reviews/voucher_redemptions → bookings, vouchers → users, voucher_venues → vouchers/venues, venue_pricing_config → venues. Bảng `notifications` **không có khóa ngoại**.

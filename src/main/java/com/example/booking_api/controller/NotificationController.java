@@ -55,8 +55,12 @@ public class NotificationController {
     }
     // API đánh dấu 1 thông báo là đã đọc
     @PutMapping("/{id}/read")
-    public ResponseEntity<Void> markAsRead(@PathVariable UUID id) {
-        notificationService.markAsRead(id);
+    public ResponseEntity<?> markAsRead(@PathVariable UUID id) {
+        String firebaseUid = SecurityContextHolder.getContext().getAuthentication().getName();
+        // Chỉ chủ thông báo mới được đánh dấu; của người khác thì trả 404 (không tiết lộ thông báo có tồn tại)
+        if (!notificationService.markAsRead(id, firebaseUid)) {
+            return ResponseEntity.status(404).body(Map.of("message", "Không tìm thấy thông báo"));
+        }
         return ResponseEntity.ok().build();
     }
 

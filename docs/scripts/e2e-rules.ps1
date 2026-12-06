@@ -259,7 +259,9 @@ Check E2 'Ho so da doi' (Call GET '/users/me' $uA $null) 200 { param($d) $d.full
 Check E3 'Doi mat khau sai mat khau cu' (Call POST '/auth/change-password' $null @{ email = $acc.userB.email; currentPassword = 'sai'; newPassword = 'New@123456' }) 400
 Check E4 'Doi mat khau dung' (Call POST '/auth/change-password' $null @{ email = $acc.userB.email; currentPassword = $pw; newPassword = 'New@123456' }) 200
 Check E5 'Dang nhap bang mat khau moi' (Login $acc.userB.email 'New@123456') 200
-Check E6 'Dang nhap bang mat khau cu bi tu choi' (Login $acc.userB.email) 400, 401
+Check E6 'Dang nhap bang mat khau cu bi tu choi -> 401 kem thong bao' (Login $acc.userB.email) 401 { param($d) $d.message }
+Check E12 'Dang nhap thieu mat khau -> 400 kem thong bao' (Call POST '/auth/login' $null @{ email = $acc.userB.email; password = '' }) 400 { param($d) $d.message }
+Check E13 'Dang nhap email khong ton tai -> 401' (Login "khongco.$ts@example.com") 401 { param($d) $d.message }
 Check E7 'Dang ky push token' (Call POST '/notifications/register' $uA @{ token = "ExponentPushToken[test$ts]"; device = 'e2e' }) 200, 201
 $r = Call GET '/notifications/my-notifications' $oA $null
 Check E8 'OwnerA co thong bao BOOKING_CREATED / REFUND_REQUESTED' $r 200 { param($d) (@($d).type -contains 'BOOKING_CREATED') -and (@($d).type -contains 'REFUND_REQUESTED') }
@@ -268,7 +270,25 @@ Check E9 'UserA co thong bao BOOKING_CONFIRMED / huy / hoan tien' $r 200 { param
 "      thong bao userA: " + ((@($r.data) | Group-Object type | ForEach-Object { "$($_.Name)x$($_.Count)" }) -join ', ')
 $nid = @($r.data)[0].id
 Check E10 'Danh dau da doc' (Call PUT "/notifications/$nid/read" $uA $null) 200
-Check E11 'User khac danh dau thong bao cua userA' (Call PUT "/notifications/$nid/read" $uB $null) 403, 404
+Check E11 'User khac danh dau thong bao cua userA -> 404' (Call PUT "/notifications/$nid/read" $uB $null) 404
+Check E14 'Danh dau thong bao khong ton tai -> 404' (Call PUT "/notifications/$([guid]::NewGuid())/read" $uA $null) 404
+
+# ===== P. Cai dat gio vang qua API (PUT /venues/{id} pricingConfig) =====
+$VP = MkVenue $oA "Rules VP $ts"; $CP = MkCourt $oA $VP 'P1' 100000; $dp = $d5.ToString('yyyy-MM-dd')
+function SlotPrice($d, $t) { [decimal]((@((@($d.courts) | Where-Object { $_.courtId -eq $CP }).slots) | Where-Object { $_.time -eq $t }).price) }
+Check P1 'Owner cai gio vang 18:00-00:00 gia 200k' (Call PUT "/venues/$VP" $oA @{ pricingConfig = @(@{ startTime = '18:00'; endTime = '00:00'; pricePerHour = 200000 }) }) 200
+Check P2 'Chi tiet san tra ve pricingConfig' (Call GET "/venues/$VP" $uB $null) 200 { param($d) @($d.pricingConfig).Count -eq 1 -and $d.pricingConfig[0].startTime -eq '18:00' -and [decimal]$d.pricingConfig[0].pricePerHour -eq 200000 }
+Check P3 'Lich: 17:30 gia thuong 50k/o, 18:00 va 22:30 gio vang 100k/o' (Call GET "/venues/$VP/availability?date=$dp" $uB $null) 200 { param($d) (SlotPrice $d '17:30') -eq 50000 -and (SlotPrice $d '18:00') -eq 100000 -and (SlotPrice $d '22:30') -eq 100000 }
+Check P4 'Dat 18:00-19:00 tinh gia gio vang = 200k' (Book $uB $CP $d5.AddHours(18) $d5.AddHours(19)) 200, 201 { param($d) [decimal]$d.totalAmount -eq 200000 }
+Check P5 'Khung gio chong nhau -> 400' (Call PUT "/venues/$VP" $oA @{ pricingConfig = @(@{ startTime = '17:00'; endTime = '20:00'; pricePerHour = 150000 }, @{ startTime = '19:00'; endTime = '22:00'; pricePerHour = 200000 }) }) 400 { param($d) $d.message }
+Check P6 'Gio bat dau sau gio ket thuc -> 400' (Call PUT "/venues/$VP" $oA @{ pricingConfig = @(@{ startTime = '20:00'; endTime = '18:00'; pricePerHour = 150000 }) }) 400 { param($d) $d.message }
+Check P7 'Gia am -> 400' (Call PUT "/venues/$VP" $oA @{ pricingConfig = @(@{ startTime = '18:00'; endTime = '20:00'; pricePerHour = -5 }) }) 400
+Check P8 'OwnerB sua gio vang san cua ownerA -> 403' (Call PUT "/venues/$VP" $oB @{ pricingConfig = @() }) 403
+Check P9 'Gio vang cu van giu sau cac lan loi' (Call GET "/venues/$VP" $uB $null) 200 { param($d) @($d.pricingConfig).Count -eq 1 }
+Check P10 'Sua thong tin khac (khong gui pricingConfig) -> 200' (Call PUT "/venues/$VP" $oA @{ description = 'mo ta moi' }) 200
+Check P11 '...gio vang van giu nguyen 1 khung' (Call GET "/venues/$VP" $uB $null) 200 { param($d) @($d.pricingConfig).Count -eq 1 }
+Check P12 'Xoa het gio vang (gui mang rong)' (Call PUT "/venues/$VP" $oA @{ pricingConfig = @() }) 200
+Check P13 '...lich 18:00 ve gia thuong 50k/o' (Call GET "/venues/$VP/availability?date=$dp" $uB $null) 200 { param($d) (SlotPrice $d '18:00') -eq 50000 }
 
 ""
 "TONG KET: PASS=$script:pass FAIL=$script:fail"

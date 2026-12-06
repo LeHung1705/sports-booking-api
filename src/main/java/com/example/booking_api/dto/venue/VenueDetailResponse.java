@@ -30,6 +30,9 @@ public class VenueDetailResponse {
     @com.fasterxml.jackson.annotation.JsonFormat(shape = com.fasterxml.jackson.annotation.JsonFormat.Shape.STRING, pattern = "HH:mm")
     private java.time.LocalTime closeTime;
 
+    /** Khung giờ vàng (giá riêng theo giờ, áp cho mọi sân con). Rỗng nếu chưa cài. */
+    private List<PricingRuleDto> pricingConfig;
+
     private Boolean isActive;
     private Double avgRating;
     private Long reviewCount;

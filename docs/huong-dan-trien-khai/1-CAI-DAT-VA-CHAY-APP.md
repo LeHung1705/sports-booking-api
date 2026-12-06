@@ -148,7 +148,7 @@ Khi code trên GitHub có thay đổi, chạy `git pull` ở **cả 2 repo**. Sa
 | **You need to be signed in to Expo Go and Expo CLI** | Đăng nhập **cùng 1 tài khoản Expo** ở cả `npx.cmd expo login` và app Expo Go |
 | **Project is incompatible with this version of Expo Go** | Expo Go đã lên SDK mới hơn 58. Báo trưởng nhóm nâng SDK (`npx.cmd expo install expo@^<bản mới> --fix`) |
 | Lỗi về `owner` / project không thuộc tài khoản của bạn | Trong `app.json`, xóa dòng `"owner": ...` và khối `"eas": {...}` trên máy mình (**không commit** thay đổi này) |
-| **Login failed** trên app | Gõ sai email hoặc mật khẩu: chú ý chữ **T** viết hoa trong `Test@123456`, và iPhone hay thêm **dấu cách ở cuối** email. Nên copy-dán email từ `ui-test-accounts.txt` |
+| App báo **"Email hoặc mật khẩu không đúng"** | Gõ sai email hoặc mật khẩu: chú ý chữ **T** viết hoa trong `Test@123456`, và iPhone hay thêm **dấu cách ở cuối** email. Nên copy-dán email từ `ui-test-accounts.txt` |
 | **Network Error** trên app | Backend chưa chạy, hoặc tường lửa chặn Java. Trên điện thoại mở `http://<IP laptop>:8080/api/v1/auth/test`, phải thấy `Backend is running!` |
 | Màn hình đỏ `Gradient package was not found` / thiếu module | Chưa chạy `npm install` sau khi `git pull` |
 | Backend lỗi `invalid_grant` / `Failed to initialize Firebase` | Thiếu hoặc sai file `firebase-service-account.json` (xem mục 4.1) |
