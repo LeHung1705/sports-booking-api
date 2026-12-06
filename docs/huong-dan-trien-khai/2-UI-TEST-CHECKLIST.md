@@ -74,7 +74,7 @@ Mẹo: copy-dán email thay vì gõ tay, vì iPhone hay thêm dấu cách vào c
 | O4 | 🔁 NGƯỜI DÙNG đặt thêm 1 đơn bất kỳ + "Tôi đã thanh toán" → 🔁 CHỦ SÂN bấm **Từ chối** | Đơn **Đã hủy**; người dùng cũng thấy đơn bị hủy | [ ] |
 | O5 | **Lịch sử & Doanh thu** | Có số liệu doanh thu, **biểu đồ hiện bình thường**, không có màn hình đỏ | [ ] |
 | O6 | **Voucher** → tạo voucher mới (mã ví dụ `MOI10`, giá trị 10) | Voucher mới hiện trong danh sách | [ ] |
-| O7 | Tạo voucher **trùng mã** với Voucher có sẵn | Báo lỗi; app **không bị văng** (thông báo còn chung chung, là bug nhẹ đã biết) | [ ] |
+| O7 | Tạo voucher **trùng mã** với Voucher có sẵn | Hiện thông báo **"Mã voucher đã tồn tại"**; app **không bị văng**, không hiện màn hình đỏ | [ ] |
 | O8 | **Sân của tôi** → tạo sân mới tên **"San Checklist"**, điền đủ: địa chỉ, SĐT, ngân hàng, giờ mở/đóng cửa | Tạo thành công, sân có nhãn **Đang chờ duyệt** | [ ] |
 | O9 | Mở "San Checklist" → **thêm sân con (court)**: tên, môn, giá | Sân con hiện trong danh sách | [ ] |
 | O10 | 🔁 NGƯỜI DÙNG tìm "San Checklist" | **Không thấy**, vì sân chưa được duyệt | [ ] |
@@ -99,7 +99,7 @@ Mẹo: copy-dán email thay vì gõ tay, vì iPhone hay thêm dấu cách vào c
 - **Thông báo đẩy** (hiện ở màn hình khóa) không chạy trong Expo Go. Thông báo trong **tab Thông báo** thì vẫn phải có.
 - Thanh toán là **giả lập**: mã QR VietQR + nút "Tôi đã thanh toán", không có tiền thật.
 - Màn hình "This is the developer menu…" chỉ là giới thiệu của Expo Go, bấm **Continue** để đóng. Lắc điện thoại sẽ mở menu này (có nút **Reload** để tải lại app).
-- Bug nhẹ đã biết: tạo trùng mã voucher chỉ báo lỗi chung chung; sai mật khẩu chỉ báo "Login failed".
+- Bug nhẹ đã biết: sai mật khẩu chỉ báo "Login failed".
 
 ## Mẫu báo lỗi (gửi kèm ảnh chụp)
 

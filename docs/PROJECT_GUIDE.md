@@ -206,7 +206,7 @@ Trong `e2e-rules.ps1`, mỗi ca ghi **kết quả đúng theo nghiệp vụ**. `
 |---|---|---|---|
 | Unit test backend (`mvnw package`) | 16/20 (4 ca thiếu mock) | 33/33 | **48/48 PASS** (thêm `VenueScheduleTest` 5, `VenueServiceDeleteTest` 3, `BookingServiceTest` +7) |
 | e2e-flow (luồng chính) | 50/50 (doanh thu rỗng, kỳ vọng sai) | 50/50 | **50/50 PASS** |
-| e2e-rules (quy tắc) | 66/80 | 76/84 | **91/93 PASS**; 2 FAIL còn lại là bug nhẹ #11 (E11), #12 (C6) |
+| e2e-rules (quy tắc) | 66/80 | 76/84 | **91/93 PASS**; sau PR #25 (06/12/2026) **92/93**, còn FAIL bug nhẹ #11 (E11) |
 
 > Ghi chú script: venue trong e2e-flow và venue `VA24` trong e2e-rules mở **24/24** (`openTime = closeTime = 00:00`) vì có ca đặt theo giờ tương đối (now + 70 giây, now + 4h); nếu dùng 05:00–23:00 thì chạy test ban đêm sẽ bị chặn bởi giờ mở cửa.
 | App: đóng gói Android (`expo export`) | Thành công |
@@ -263,7 +263,7 @@ Dùng các tài khoản này đăng nhập trên app để xem từng màn hình
 | # | Bug | Test |
 |---|---|---|
 | 11 | User khác đánh dấu "đã đọc" được thông báo của người khác | E11 |
-| 12 | Tạo trùng mã voucher trả 500 thay vì 400/409 (`OwnerVoucherController` không bắt `IllegalArgumentException`) | C6 |
+| 12 | ~~Tạo trùng mã voucher trả 500 thay vì 400/409~~ ✅ đã sửa ở PR #25 (06/12/2026): trả 409 "Mã voucher đã tồn tại" | C6 ✅ |
 | 13 | Sai mật khẩu khi đăng nhập trả 400 "Thiếu dữ liệu hoặc lỗi khác" thay vì 401 | e2e-flow |
 | 14 | Không có API cấu hình giá giờ vàng (`pricingConfig`): chỉ có trong entity, phải chèn DB bằng tay | B16 |
 
